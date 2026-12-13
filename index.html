@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shapley 值公平分配計算機</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:#f4f6fb;color:#1c2434;line-height:1.55}
+header{background:linear-gradient(135deg,#274690,#576ca8);color:#fff;padding:22px 16px}
+header h1{margin:0 0 6px;font-size:1.45rem}
+header p{margin:0;opacity:.92;font-size:.92rem;max-width:760px}
+main{max-width:920px;margin:0 auto;padding:14px 12px 30px}
+.card{background:#fff;border:1px solid #dde3ef;border-radius:12px;padding:16px;margin:14px 0;box-shadow:0 1px 4px rgba(30,45,90,.06)}
+.card h2{margin:0 0 10px;font-size:1.08rem;color:#274690}
+.card h3{margin:14px 0 6px;font-size:.98rem}
+button{background:#274690;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-size:.92rem;cursor:pointer}
+button:hover{background:#1d356e}
+button.secondary{background:#e8edf7;color:#274690}
+button.secondary:hover{background:#d8e0f2}
+button.active{background:#f2a541;color:#332200}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+label{font-size:.9rem}
+input[type=number],input[type=text],select{padding:6px 8px;border:1px solid #b9c4da;border-radius:7px;font-size:.92rem;background:#fff}
+input[type=number]{width:92px}
+.tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:.9rem;min-width:340px}
+th,td{border-bottom:1px solid #e4e9f4;padding:6px 8px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{background:#eef2fa;color:#274690}
+.note{font-size:.86rem;color:#55617a}
+.warn{background:#fff7e8;border:1px solid #f2d49b;border-radius:9px;padding:10px 12px;font-size:.88rem}
+.ok{color:#137a3f;font-weight:600}.bad{color:#b3261e;font-weight:600}
+.big{font-size:1.15rem;font-weight:700;color:#274690}
+canvas{width:100%;max-width:760px;height:auto;display:block}
+footer{max-width:920px;margin:0 auto;padding:0 16px 34px;font-size:.82rem;color:#66738d}
+.preset-desc{font-size:.9rem;background:#eef2fa;border-radius:9px;padding:10px 12px}
+@media(max-width:560px){header h1{font-size:1.2rem}.card{padding:12px}input[type=number]{width:78px}}
+</style>
+</head>
+<body>
+<header>
+<h1>⚖️ Shapley 值公平分配計算機</h1>
+<p>多人合作創造了總價值（或共同承擔總成本），每個人「公平」應分到多少？Shapley 值（1953 年由 Lloyd Shapley 提出）把每位玩家在所有可能加入順序下的邊際貢獻取平均，是合作賽局理論中最核心的公平分配解。</p>
+</header>
+<main>
+
+<section class="card">
+<h2>1️⃣ 選擇範例或自訂賽局</h2>
+<div class="row" id="presetRow">
+<button data-preset="airport">✈️ 機場跑道成本分攤</button>
+<button data-preset="glove">🧤 手套賽局</button>
+<button data-preset="voting">🗳️ 加權投票</button>
+<button data-preset="startup">🚀 新創團隊分工</button>
+<button data-preset="custom" class="secondary">✏️ 自訂</button>
+</div>
+<p class="preset-desc" id="presetDesc"></p>
+<div class="row">
+<label>玩家人數
+<select id="nSelect">
+<option value="2">2 人</option><option value="3">3 人</option><option value="4">4 人</option>
+<option value="5">5 人</option><option value="6">6 人</option>
+</select></label>
+<span class="note">最多 6 人（聯盟數 2<sup>n</sup>−1，6 人時共 63 個聯盟，仍可精確計算）。</span>
+</div>
+<div class="row" id="nameRow"></div>
+</section>
+
+<section class="card">
+<h2>2️⃣ 聯盟價值 v(S)</h2>
+<p class="note">填入每個聯盟 S 單獨合作時能創造的價值（成本分攤問題則填成本）。空聯盟 v(∅)=0 固定。修改後即時重算。</p>
+<div class="tablewrap"><table id="coalitionTable"></table></div>
+</section>
+
+<section class="card">
+<h2>3️⃣ Shapley 分配結果</h2>
+<p class="note">公式：φ<sub>i</sub> = Σ<sub>S⊆N∖{i}</sub> |S|!(n−|S|−1)!/n! × [v(S∪{i}) − v(S)]，即所有 n! 種加入順序下邊際貢獻的平均值。本頁以子集公式精確計算（非抽樣近似）。</p>
+<div class="tablewrap"><table id="resultTable"></table></div>
+<p id="efficiencyLine"></p>
+<canvas id="chart" width="760" height="320" aria-label="分配與單獨價值比較圖"></canvas>
+<p class="note">圖：藍色＝Shapley 分配 φ<sub>i</sub>；灰色＝單獨行動價值 v({i})。分配高於單獨價值表示合作帶來的增益有被分享；成本賽局中則相反，分配（應付成本）通常低於單獨建造成本。</p>
+</section>
+
+<section class="card">
+<h2>4️⃣ 邊際貢獻明細</h2>
+<div class="row"><label>查看玩家 <select id="detailSelect"></select></label></div>
+<div class="tablewrap"><table id="detailTable"></table></div>
+<p class="note">每一列是一個「已先到的聯盟 S」：權重 = 該情境在隨機加入順序中發生的機率；邊際貢獻 = 你加入後聯盟價值的增加量。加權總和即 Shapley 值。</p>
+</section>
+
+<section class="card">
+<h2>5️⃣ 公理檢查</h2>
+<p class="note">Shapley 值是唯一同時滿足以下公理的分配規則。本頁對目前賽局逐項驗證：</p>
+<div id="axiomBox"></div>
+</section>
+
+<section class="card">
+<h2>📚 原理與假設（誠實標示）</h2>
+<ul>
+<li><b>可轉移效用（TU）假設</b>：價值可用金錢等單位自由轉移分配；不適用於不可分割或不可轉移的利益。</li>
+<li><b>聯盟價值已知</b>：v(S) 必須對所有聯盟都有定義；實務上估計 v(S) 往往是最難的一步，本頁不處理估計問題。</li>
+<li><b>精確計算</b>：人數 ≤ 6 時以子集公式精確求解；人數大時 2<sup>n</sup> 會爆炸，實務需用抽樣近似（本頁未實作）。</li>
+<li><b>公平 ≠ 唯一正確</b>：Shapley 值滿足一組特定的公平公理；若你的情境重視其他原則（如需求、努力程度），結論可能不同。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p><b>免責聲明</b>：本網站為非營利教育用途，僅供學習合作賽局理論與公平分配概念，不構成財務、法律或商業決策建議。實際分攤爭議請諮詢專業人士。</p>
+</footer>
+
+<script>
+"use strict";
+function factorial(k){var r=1;for(var i=2;i<=k;i++)r*=i;return r;}
+function popcount(x){var c=0;while(x){c+=x&1;x>>=1;}return c;}
+
+/* values: array length 2^n, index = bitmask of coalition. values[0] should be 0. */
+function shapley(values,n){
+  var phi=new Array(n).fill(0), factN=factorial(n);
+  for(var i=0;i<n;i++){
+    var bit=1<<i, sum=0;
+    for(var mask=0;mask<(1<<n);mask++){
+      if(mask&bit) continue;
+      var s=popcount(mask);
+      var w=factorial(s)*factorial(n-s-1)/factN;
+      sum+=w*(values[mask|bit]-values[mask]);
+    }
+    phi[i]=sum;
+  }
+  return phi;
+}
+function marginalBreakdown(values,n,i){
+  var bit=1<<i, factN=factorial(n), rows=[];
+  for(var mask=0;mask<(1<<n);mask++){
+    if(mask&bit) continue;
+    var s=popcount(mask);
+    var w=factorial(s)*factorial(n-s-1)/factN;
+    var marg=values[mask|bit]-values[mask];
+    rows.push({coalition:mask,size:s,weight:w,marginal:marg,contribution:w*marg});
+  }
+  rows.sort(function(a,b){return a.size-b.size||a.coalition-b.coalition;});
+  return rows;
+}
+function isDummy(values,n,i){
+  var bit=1<<i;
+  for(var mask=0;mask<(1<<n);mask++){
+    if(mask&bit) continue;
+    if(Math.abs(values[mask|bit]-values[mask])>1e-9) return false;
+  }
+  return true;
+}
+function areSymmetric(values,n,i,j){
+  var bi=1<<i,bj=1<<j;
+  for(var mask=0;mask<(1<<n);mask++){
+    if(mask&bi||mask&bj) continue;
+    if(Math.abs(values[mask|bi]-values[mask|bj])>1e-9) return false;
+  }
+  return true;
+}
+function checkAxioms(values,n){
+  var phi=shapley(values,n);
+  var total=values[(1<<n)-1];
+  var sum=phi.reduce(function(a,b){return a+b;},0);
+  var dummies=[],symPairs=[];
+  for(var i=0;i<n;i++) if(isDummy(values,n,i)) dummies.push(i);
+  for(var a=0;a<n;a++)for(var b=a+1;b<n;b++) if(areSymmetric(values,n,a,b)) symPairs.push([a,b]);
+  return {
+    phi:phi,total:total,sum:sum,
+    efficiencyOk:Math.abs(sum-total)<1e-9,
+    dummies:dummies,
+    dummyOk:dummies.every(function(i){return Math.abs(phi[i])<1e-9;}),
+    symPairs:symPairs,
+    symmetryOk:symPairs.every(function(p){return Math.abs(phi[p[0]]-phi[p[1]])<1e-9;})
+  };
+}
+
+/* ---- Presets: each returns {names, values, desc} ---- */
+function valuesFromFn(n,fn){
+  var v=new Array(1<<n).fill(0);
+  for(var mask=1;mask<(1<<n);mask++) v[mask]=fn(mask);
+  return v;
+}
+var PRESETS={
+  airport:{
+    label:"機場跑道成本分攤",
+    build:function(){
+      var costs=[10,20,40,60]; // 萬元: each airline needs runway length
+      var names=["小型機公司","中型機公司","大型機公司","超大型機公司"];
+      var values=valuesFromFn(4,function(mask){
+        var m=0;for(var i=0;i<4;i++)if(mask&(1<<i))m=Math.max(m,costs[i]);return m;
+      });
+      return {names:names,values:values,
+        desc:"✈️ 四家航空公司共用一條跑道，各自需要的跑道造價為 10／20／40／60 萬元。聯盟成本 v(S)＝成員中最大的需求（跑道只要蓋到最長需求即可）。Shapley 分攤讓「只用短跑道的人不必替長跑道買單」：前 10 萬由四家均分，接著的 10 萬由需要 ≥20 的三家均分，依此類推。"};
+    }
+  },
+  glove:{
+    label:"手套賽局",
+    build:function(){
+      // players 0,1 hold left gloves; 2,3 hold right gloves. v = min(#L,#R) pairs, each pair worth 100
+      var names=["左手套 A","左手套 B","右手套 C","右手套 D"];
+      var values=valuesFromFn(4,function(mask){
+        var L=((mask&1)?1:0)+((mask&2)?1:0), R=((mask&4)?1:0)+((mask&8)?1:0);
+        return Math.min(L,R)*100;
+      });
+      return {names:names,values:values,
+        desc:"🧤 A、B 各有一隻左手套，C、D 各有一隻右手套；一副完整手套值 100 元，單隻毫無價值。v(S)＝100×min(左手套數, 右手套數)。四人完全對稱，Shapley 值每人 50 元——即使你「單獨」什麼都賣不掉。"};
+    }
+  },
+  voting:{
+    label:"加權投票",
+    build:function(){
+      var weights=[4,3,2,1], quota=6;
+      var names=["大股東（4票）","二股東（3票）","三股東（2票）","小股東（1票）"];
+      var values=valuesFromFn(4,function(mask){
+        var s=0;for(var i=0;i<4;i++)if(mask&(1<<i))s+=weights[i];
+        return s>=quota?1:0;
+      });
+      return {names:names,values:values,
+        desc:"🗳️ 股東會表決：票權 4／3／2／1，通過門檻 6 票。v(S)＝1 若聯盟票數達門檻，否則 0。此時 Shapley 值即 Shapley–Shubik 權力指數：它衡量「成為關鍵一票」的機率，票權大不必然權力等比例大（試試把小股東票權改大、看聯盟價值如何變——注意：改票權需自行修改 v(S) 表格）."};
+    }
+  },
+  startup:{
+    label:"新創團隊分工",
+    build:function(){
+      // v table hand-set for 3 founders
+      var names=["工程師","設計師","業務"];
+      var values=[0, 30,20,70, 25,60,45,100]; // mask bits: eng,des,sales
+      return {names:names,values:values.slice(),
+        desc:"🚀 三位創辦人：工程師單獨可做出產品原型（30），設計師單獨接案（20），業務單獨跑業務（25）；兩兩合作與三人全員（100）的價值如表。Shapley 值把 100 的總價值依各自邊際貢獻分配，可作為股權／獎金分配的參考起點。"};
+    }
+  }
+};
+
+/* ---- State & UI ---- */
+var state={n:4,names:[],values:[],preset:"airport"};
+function fmt(x){return (Math.round(x*1000)/1000).toString();}
+function coalitionName(mask){
+  if(mask===0)return "∅";
+  var parts=[];for(var i=0;i<state.n;i++)if(mask&(1<<i))parts.push(state.names[i]);
+  return "{"+parts.join(", ")+"}";
+}
+function $(id){return document.getElementById(id);}
+
+function loadPreset(key){
+  state.preset=key;
+  if(key!=="custom"){
+    var p=PRESETS[key].build();
+    state.names=p.names.slice();state.n=p.names.length;state.values=p.values.slice();
+    $("presetDesc").textContent=p.desc;
+  }else{
+    $("presetDesc").textContent="✏️ 自訂模式：調整人數、名稱與每個聯盟的價值，結果即時更新。";
+  }
+  $("nSelect").value=String(state.n);
+  var btns=$("presetRow").querySelectorAll("button");
+  btns.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-preset")===key);});
+  renderAll();
+}
+function setN(n){
+  var oldNames=state.names, oldValues=state.values, oldN=state.n;
+  state.n=n;
+  state.names=[];for(var i=0;i<n;i++)state.names.push(oldNames[i]||("玩家 "+(i+1)));
+  state.values=new Array(1<<n).fill(0);
+  for(var mask=1;mask<(1<<n);mask++){
+    if(mask<(1<<oldN)) state.values[mask]=oldValues[mask]||0;
+    else { // default: sum of singleton values for new coalitions
+      var s=0;for(var j=0;j<n;j++)if(mask&(1<<j))s+=state.values[1<<j]||0;
+      state.values[mask]=s;
+    }
+  }
+  state.preset="custom";
+  $("presetDesc").textContent="✏️ 自訂模式：人數已變更，請檢查各聯盟價值。";
+  var btns=$("presetRow").querySelectorAll("button");
+  btns.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-preset")==="custom");});
+  renderAll();
+}
+function renderNames(){
+  var row=$("nameRow");row.innerHTML="";
+  state.names.forEach(function(name,i){
+    var lab=document.createElement("label");
+    lab.textContent="玩家 "+(i+1)+" ";
+    var inp=document.createElement("input");
+    inp.type="text";inp.value=name;inp.size=10;inp.setAttribute("data-name-idx",i);
+    inp.addEventListener("input",function(){
+      state.names[i]=inp.value||("玩家 "+(i+1));renderResults();
+    });
+    lab.appendChild(inp);row.appendChild(lab);
+  });
+  var sel=$("detailSelect");var prev=sel.value;sel.innerHTML="";
+  state.names.forEach(function(name,i){
+    var o=document.createElement("option");o.value=i;o.textContent=name;sel.appendChild(o);
+  });
+  if(prev!==""&&+prev<state.n)sel.value=prev;
+}
+function renderCoalitions(){
+  var t=$("coalitionTable");
+  var html="<tr><th>聯盟 S</th><th>人數</th><th>v(S)</th></tr>";
+  var masks=[];for(var m=1;m<(1<<state.n);m++)masks.push(m);
+  masks.sort(function(a,b){return popcount(a)-popcount(b)||a-b;});
+  masks.forEach(function(mask){
+    html+="<tr><td>"+coalitionName(mask)+"</td><td>"+popcount(mask)+
+      "</td><td><input type=\"number\" step=\"any\" data-mask=\""+mask+"\" value=\""+state.values[mask]+"\"></td></tr>";
+  });
+  t.innerHTML=html;
+  t.querySelectorAll("input[data-mask]").forEach(function(inp){
+    inp.addEventListener("input",function(){
+      var v=parseFloat(inp.value);
+      state.values[+inp.getAttribute("data-mask")]=isNaN(v)?0:v;
+      renderResults();
+    });
+  });
+}
+function renderResults(){
+  // keep name-dependent labels fresh without rebuilding inputs being typed in
+  var phi=shapley(state.values,state.n);
+  var total=state.values[(1<<state.n)-1];
+  var html="<tr><th>玩家</th><th>單獨價值 v({i})</th><th>Shapley 分配 φ<sub>i</sub></th><th>佔總值比例</th></tr>";
+  for(var i=0;i<state.n;i++){
+    var share=total!==0?(phi[i]/total*100):0;
+    html+="<tr><td>"+escapeHtml(state.names[i])+"</td><td>"+fmt(state.values[1<<i])+
+      "</td><td class=\"big\">"+fmt(phi[i])+"</td><td>"+fmt(share)+"%</td></tr>";
+  }
+  $("resultTable").innerHTML=html;
+  var sum=phi.reduce(function(a,b){return a+b;},0);
+  $("efficiencyLine").innerHTML="分配總和 = <b>"+fmt(sum)+"</b>，全員聯盟價值 v(N) = <b>"+fmt(total)+
+    "</b> "+(Math.abs(sum-total)<1e-9?"<span class=\"ok\">✓ 效率公理成立（不多不少剛好分完）</span>":"<span class=\"bad\">✗ 不相等</span>");
+  renderDetail();renderAxioms(phi);drawChart(phi);
+  // refresh coalition labels if names changed (only text cells)
+  var rows=$("coalitionTable").querySelectorAll("tr");
+  // rows[0] header; rebuild labels in same sorted order
+  var masks=[];for(var m=1;m<(1<<state.n);m++)masks.push(m);
+  masks.sort(function(a,b){return popcount(a)-popcount(b)||a-b;});
+  masks.forEach(function(mask,idx){
+    if(rows[idx+1])rows[idx+1].cells[0].textContent=coalitionName(mask);
+  });
+  var sel=$("detailSelect");
+  for(var k=0;k<sel.options.length;k++)sel.options[k].textContent=state.names[k];
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function renderDetail(){
+  var i=+$("detailSelect").value||0;
+  if(i>=state.n)i=0;
+  var rows=marginalBreakdown(state.values,state.n,i);
+  var html="<tr><th>先到的聯盟 S</th><th>v(S)</th><th>v(S∪{i})</th><th>邊際貢獻</th><th>權重</th><th>加權貢獻</th></tr>";
+  var total=0;
+  rows.forEach(function(r){
+    total+=r.contribution;
+    html+="<tr><td>"+coalitionName(r.coalition)+"</td><td>"+fmt(state.values[r.coalition])+
+      "</td><td>"+fmt(state.values[r.coalition|(1<<i)])+"</td><td>"+fmt(r.marginal)+
+      "</td><td>"+fmt(r.weight)+"</td><td>"+fmt(r.contribution)+"</td></tr>";
+  });
+  html+="<tr><td colspan=\"5\"><b>Shapley 值 φ</b></td><td class=\"big\">"+fmt(total)+"</td></tr>";
+  $("detailTable").innerHTML=html;
+}
+function renderAxioms(phi){
+  var a=checkAxioms(state.values,state.n);
+  var dummyText=a.dummies.length?
+    a.dummies.map(function(i){return escapeHtml(state.names[i]);}).join("、")+" 是虛設玩家（加入任何聯盟都不改變價值），其分配為 0。":
+    "本賽局沒有虛設玩家（每個人加入某些聯盟時都能改變價值）。";
+  var symText=a.symPairs.length?
+    a.symPairs.map(function(p){return escapeHtml(state.names[p[0]])+" 與 "+escapeHtml(state.names[p[1]]);}).join("；")+
+    " 彼此可互換（對稱），分配相等："+a.symPairs.map(function(p){return fmt(phi[p[0]])+" = "+fmt(phi[p[1]]);}).join("；")+"。":
+    "本賽局沒有完全對稱的玩家對。";
+  $("axiomBox").innerHTML=
+    "<p>"+(a.efficiencyOk?"<span class=\"ok\">✓</span>":"<span class=\"bad\">✗</span>")+
+    " <b>效率（Efficiency）</b>：分配總和 "+fmt(a.sum)+" = v(N) "+fmt(a.total)+"，總價值恰好全部分完。</p>"+
+    "<p>"+(a.dummyOk?"<span class=\"ok\">✓</span>":"<span class=\"bad\">✗</span>")+
+    " <b>虛設玩家（Dummy）</b>："+dummyText+"</p>"+
+    "<p>"+(a.symmetryOk?"<span class=\"ok\">✓</span>":"<span class=\"bad\">✗</span>")+
+    " <b>對稱性（Symmetry）</b>："+symText+"</p>"+
+    "<p><span class=\"ok\">✓</span> <b>可加性（Additivity）</b>：若兩個賽局合併（v = v₁+v₂），Shapley 分配等於兩賽局分配之和——這是公式的線性性質，對任何賽局恆成立（本頁不另行驗證數字）。</p>";
+}
+function drawChart(phi){
+  var canvas=$("chart");if(!canvas)return;
+  var ctx=null;try{ctx=canvas.getContext&&canvas.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return;
+  var W=canvas.width,H=canvas.height;
+  ctx.clearRect(0,0,W,H);
+  var vals=[];for(var i=0;i<state.n;i++){vals.push(phi[i]);vals.push(state.values[1<<i]);}
+  var maxV=Math.max.apply(null,vals.concat([0])),minV=Math.min.apply(null,vals.concat([0]));
+  if(maxV===minV)maxV=minV+1;
+  var padL=46,padR=14,padT=26,padB=44;
+  var plotW=W-padL-padR,plotH=H-padT-padB;
+  function y(v){return padT+plotH*(maxV-v)/(maxV-minV);}
+  ctx.strokeStyle="#c7d0e4";ctx.fillStyle="#55617a";ctx.font="12px sans-serif";
+  ctx.beginPath();ctx.moveTo(padL,y(0));ctx.lineTo(W-padR,y(0));ctx.stroke();
+  ctx.fillText(fmt(maxV),6,y(maxV)+4);ctx.fillText(fmt(minV),6,y(minV)+4);ctx.fillText("0",26,y(0)+4);
+  var groupW=plotW/state.n,barW=Math.min(44,groupW*0.32);
+  for(var j=0;j<state.n;j++){
+    var cx=padL+groupW*j+groupW/2;
+    // standalone (grey)
+    ctx.fillStyle="#aab6cc";
+    var sv=state.values[1<<j];
+    ctx.fillRect(cx-barW-3,Math.min(y(sv),y(0)),barW,Math.abs(y(sv)-y(0))||1);
+    // shapley (blue)
+    ctx.fillStyle="#274690";
+    ctx.fillRect(cx+3,Math.min(y(phi[j]),y(0)),barW,Math.abs(y(phi[j])-y(0))||1);
+    ctx.fillStyle="#1c2434";ctx.textAlign="center";
+    ctx.fillText(state.names[j],cx,H-24);
+    ctx.fillText(fmt(phi[j]),cx+3+barW/2,Math.min(y(phi[j]),y(0))-5);
+    ctx.textAlign="left";
+  }
+  ctx.fillStyle="#274690";ctx.fillRect(padL,6,12,12);
+  ctx.fillStyle="#1c2434";ctx.fillText("Shapley 分配",padL+17,16);
+  ctx.fillStyle="#aab6cc";ctx.fillRect(padL+120,6,12,12);
+  ctx.fillStyle="#1c2434";ctx.fillText("單獨價值 v({i})",padL+137,16);
+}
+function renderAll(){renderNames();renderCoalitions();renderResults();}
+
+$("presetRow").querySelectorAll("button").forEach(function(b){
+  b.addEventListener("click",function(){loadPreset(b.getAttribute("data-preset"));});
+});
+$("nSelect").addEventListener("change",function(){setN(+this.value);});
+$("detailSelect").addEventListener("change",renderDetail);
+
+loadPreset("airport");
+
+window.__app={
+  shapley:shapley,marginalBreakdown:marginalBreakdown,checkAxioms:checkAxioms,
+  isDummy:isDummy,areSymmetric:areSymmetric,PRESETS:PRESETS,
+  loadPreset:loadPreset,setN:setN,state:state,
+  getPhi:function(){return shapley(state.values,state.n);}
+};
+</script>
+</body>
+</html>
